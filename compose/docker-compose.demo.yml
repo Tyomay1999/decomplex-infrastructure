@@ -1,0 +1,129 @@
+name: decomplex-demo
+
+networks:
+  dcnet:
+
+volumes:
+  dc_pg_data:
+
+services:
+  dc-postgres:
+    image: ghcr.io/tyomay1999/decomplex-postgres:16-alpine
+    environment:
+      POSTGRES_DB: decomplex_dev
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: Decomplex5555
+    volumes:
+      - dc_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d decomplex_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks:
+      - dcnet
+
+  dc-redis:
+    image: ghcr.io/tyomay1999/decomplex-redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks:
+      - dcnet
+
+  dc-backend-migrate:
+    image: ghcr.io/tyomay1999/decomplex-backend:demo
+    depends_on:
+      dc-postgres:
+        condition: service_healthy
+      dc-redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      DATABASE_URL_DEV: postgres://postgres:Decomplex5555@dc-postgres:5432/decomplex_dev
+      JWT_SECRET: change_me
+      DB_SSL_ENABLED: "false"
+      REDIS_ENABLED: "true"
+      REDIS_URL: redis://dc-redis:6379
+      RABBITMQ_ENABLED: "false"
+    command: ["node", "dist/database/runMigrations.js"]
+    networks:
+      - dcnet
+    restart: "no"
+
+  dc-backend:
+    image: ghcr.io/tyomay1999/decomplex-backend:demo
+    depends_on:
+      dc-backend-migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      DATABASE_URL_DEV: postgres://postgres:Decomplex5555@dc-postgres:5432/decomplex_dev
+      JWT_SECRET: change_me
+      DB_SSL_ENABLED: "false"
+      REDIS_ENABLED: "true"
+      REDIS_URL: redis://dc-redis:6379
+      RABBITMQ_ENABLED: "false"
+    ports:
+      - "4000:4000"
+    networks:
+      - dcnet
+    restart: unless-stopped
+
+  dc-web:
+    image: ghcr.io/tyomay1999/decomplex-web-app:demo
+    depends_on:
+      dc-backend:
+        condition: service_started
+    ports:
+      - "3100:3000"
+    networks:
+      - dcnet
+    restart: unless-stopped
+
+  dc-admin:
+    image: ghcr.io/tyomay1999/decomplex-admin-panel:demo
+    depends_on:
+      dc-backend:
+        condition: service_started
+    ports:
+      - "5173:80"
+    networks:
+      - dcnet
+    restart: unless-stopped
+
+  dc-mobile-web:
+    image: ghcr.io/tyomay1999/decomplex-mobile-app:demo
+    depends_on:
+      dc-backend:
+        condition: service_started
+    ports:
+      - "3000:80"
+    networks:
+      - dcnet
+    restart: unless-stopped
+
+  dc-seed:
+    image: ghcr.io/tyomay1999/decomplex-backend:demo
+    depends_on:
+      dc-backend-migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: development
+      DATABASE_URL_DEV: postgres://postgres:Decomplex5555@dc-postgres:5432/decomplex_dev
+      DB_SSL_ENABLED: "false"
+      PORT: 4050
+      JWT_SECRET: change_me
+      REDIS_ENABLED: "true"
+      REDIS_URL: redis://dc-redis:6379
+      RABBITMQ_ENABLED: "false"
+    command: ["node", "dist/database/runSeeders.js"]
+    profiles:
+      - seed
+    networks:
+      - dcnet
+    restart: "no"
